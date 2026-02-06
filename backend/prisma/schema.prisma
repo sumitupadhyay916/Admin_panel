@@ -1,0 +1,557 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum UserRole {
+  super_admin
+  admin
+  seller
+  consumer
+}
+
+enum UserStatus {
+  active
+  inactive
+  suspended
+}
+
+enum OrderStatus {
+  pending
+  confirmed
+  processing
+  shipped
+  delivered
+  cancelled
+  returned
+}
+
+enum PaymentStatus {
+  pending
+  paid
+  failed
+  refunded
+}
+
+enum FulfillmentStatus {
+  unfulfilled
+  partial
+  fulfilled
+}
+
+enum PayoutStatus {
+  pending
+  processing
+  completed
+  rejected
+}
+
+enum QueryStatus {
+  open
+  in_progress
+  resolved
+  closed
+}
+
+enum QueryPriority {
+  low
+  medium
+  high
+  urgent
+}
+
+enum DiscountType {
+  percentage
+  fixed
+}
+
+enum Deity {
+  Ganesh
+  Krishna
+  Shiva
+  Durga
+  Lakshmi
+  Saraswati
+  Hanuman
+  Ram
+  Vishnu
+  Kali
+  Other
+}
+
+enum Material {
+  Brass
+  Marble
+  Resin
+  Clay
+  Silver
+  Wood
+  Gold
+  Panchdhatu
+  Copper
+}
+
+enum ReligionCategory {
+  Hindu
+  Buddhist
+  Jain
+  Sikh
+  Universal
+}
+
+enum PackagingType {
+  Box
+  Velvet_Box
+  Wooden_Case
+  Gift_Wrap
+  Standard
+}
+
+enum Occasion {
+  Diwali
+  Puja
+  Wedding
+  Festival
+  Housewarming
+  Birthday
+  Anniversary
+  Corporate
+  Daily_Worship
+  Tuesday_Special
+  Navratri
+  Ganesh_Chaturthi
+  Vasant_Panchami
+}
+
+enum AddressType {
+  home
+  work
+  other
+}
+
+enum InvitationStatus {
+  pending
+  accepted
+  expired
+  revoked
+}
+
+
+// ============================================
+// USER MODELS
+// ============================================
+
+model User {
+  id        String     @id @default(uuid())
+  email     String     @unique
+  password  String
+  name      String
+  role      UserRole
+  avatar    String?
+  phone     String?
+  status    UserStatus @default(active)
+  createdAt DateTime   @default(now()) @map("created_at")
+  updatedAt DateTime   @updatedAt @map("updated_at")
+
+  // Relations
+  admin   Admin?
+  seller  Seller?
+  consumer Consumer?
+  
+  // Support pages updated by this user
+  updatedSupportPages SupportPage[] @relation("UpdatedBy")
+  
+  // Queries assigned to this user
+  assignedQueries ContactQuery[] @relation("AssignedTo")
+  
+  // Query responses by this user
+  queryResponses QueryResponse[]
+
+  @@map("users")
+}
+
+model Admin {
+  id          String   @id @default(uuid())
+  userId      String   @unique @map("user_id")
+  permissions String[]
+  createdBy   String?  @map("created_by")
+
+  // Relations
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creator     User?    @relation("AdminCreatedBy", fields: [createdBy], references: [id])
+
+  // Sellers created by this admin
+  sellers     Seller[]
+
+  @@map("admins")
+}
+
+
+model Seller {
+  id               String   @id @default(uuid())
+  userId           String   @unique @map("user_id")
+  businessName     String   @map("business_name")
+  businessAddress  String   @map("business_address")
+  gstNumber        String?  @map("gst_number")
+  commissionRate   Float    @default(15) @map("commission_rate")
+  totalEarnings    Float    @default(0) @map("total_earnings")
+  availableBalance Float    @default(0) @map("available_balance")
+  pendingBalance   Float    @default(0) @map("pending_balance")
+
+  // 👇 hierarchy
+  createdByAdminId String?  @map("created_by_admin_id")
+  createdBySuperId String?  @map("created_by_super_id")
+
+  // Relations
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  admin     Admin?  @relation(fields: [createdByAdminId], references: [id])
+  superAdmin User?  @relation("SellerCreatedBySuper", fields: [createdBySuperId], references: [id])
+
+  products  Product[]
+  payouts   Payout[]
+
+  @@map("sellers")
+}
+
+
+model Consumer {
+  id    String @id @default(uuid())
+  userId String @unique @map("user_id")
+
+  // Relations
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  addresses Address[]
+  orders    Order[]
+
+  @@map("consumers")
+}
+
+// ============================================
+// ADDRESS MODEL
+// ============================================
+
+model Address {
+  id        String      @id @default(uuid())
+  userId    String      @map("user_id")
+  type      AddressType @default(home)
+  street    String
+  city      String
+  state     String
+  pincode   String
+  country   String      @default("India")
+  isDefault Boolean     @default(false) @map("is_default")
+
+  // Relations
+  consumer Consumer @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Orders using this address
+  shippingOrders Order[] @relation("ShippingAddress")
+  billingOrders  Order[] @relation("BillingAddress")
+
+  @@map("addresses")
+}
+
+
+model Invitation {
+  id          String            @id @default(uuid())
+  email       String
+  role        UserRole
+  token       String            @unique
+  status      InvitationStatus  @default(pending)
+  invitedById String            @map("invited_by_id")
+  acceptedAt  DateTime?
+  expiresAt   DateTime
+  createdAt  DateTime           @default(now())
+
+  // Relations
+  invitedBy User @relation(fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@map("invitations")
+}
+
+// ============================================
+// PRODUCT MODELS
+// ============================================
+
+model Product {
+  id                String           @id @default(uuid())
+  name              String
+  description       String
+  deity             Deity
+  material          Material
+  height            Float
+  weight            Float
+  handcrafted       Boolean          @default(true)
+  occasion          Occasion[]
+  religionCategory  ReligionCategory @map("religion_category")
+  packagingType     PackagingType    @map("packaging_type")
+  fragile           Boolean          @default(false)
+  price             Float
+  comparePrice      Float?           @map("compare_price")
+  stockQuantity     Int              @map("stock_quantity")
+  lowStockThreshold Int              @default(5) @map("low_stock_threshold")
+  images            String[]
+  rating            Float            @default(0)
+  reviewCount       Int              @default(0) @map("review_count")
+  sellerId          String           @map("seller_id")
+  status            UserStatus       @default(active)
+  isFeatured        Boolean          @default(false) @map("is_featured")
+  tags              String[]
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
+
+  // Relations
+  seller    Seller              @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  orderItems OrderItem[]
+  inventory  InventoryMovement[]
+
+  @@map("products")
+}
+
+model InventoryMovement {
+  id           String   @id @default(uuid())
+  productId    String   @map("product_id")
+  type         String   // 'in', 'out', 'adjustment'
+  quantity     Int
+  previousStock Int     @map("previous_stock")
+  newStock     Int      @map("new_stock")
+  reason       String
+  notes        String?
+  createdBy    String   @map("created_by")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  // Relations
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@map("inventory_movements")
+}
+
+// ============================================
+// ORDER MODELS
+// ============================================
+
+model Order {
+  id                 String            @id @default(uuid())
+  orderNumber        String            @unique @map("order_number")
+  customerId         String            @map("customer_id")
+  shippingAddressId  String            @map("shipping_address_id")
+  billingAddressId   String            @map("billing_address_id")
+  subtotal           Float
+  taxAmount          Float             @map("tax_amount")
+  shippingAmount     Float             @map("shipping_amount")
+  discountAmount     Float             @default(0) @map("discount_amount")
+  totalAmount        Float             @map("total_amount")
+  couponCode         String?           @map("coupon_code")
+  orderStatus        OrderStatus       @default(pending) @map("order_status")
+  paymentStatus      PaymentStatus     @default(pending) @map("payment_status")
+  paymentMethod      String            @map("payment_method")
+  fulfillmentStatus  FulfillmentStatus @default(unfulfilled) @map("fulfillment_status")
+  trackingNumber     String?           @map("tracking_number")
+  carrier            String?
+  notes              String?
+  internalNotes      String?           @map("internal_notes")
+  sellerEarnings     Float             @map("seller_earnings")
+  platformCommission Float             @map("platform_commission")
+  createdAt          DateTime          @default(now()) @map("created_at")
+  updatedAt          DateTime          @updatedAt @map("updated_at")
+
+  // Relations
+  customer        Consumer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  shippingAddress Address       @relation("ShippingAddress", fields: [shippingAddressId], references: [id])
+  billingAddress  Address       @relation("BillingAddress", fields: [billingAddressId], references: [id])
+  items           OrderItem[]
+  timelines       OrderTimeline[]
+
+  @@map("orders")
+}
+
+model OrderItem {
+  id            String        @id @default(uuid())
+  orderId       String        @map("order_id")
+  productId     String        @map("product_id")
+  productName   String        @map("product_name")
+  productImage  String        @map("product_image")
+  deity         Deity
+  material      Material
+  height        Float
+  weight        Float
+  packagingType PackagingType @map("packaging_type")
+  fragile       Boolean
+  quantity      Int
+  unitPrice     Float         @map("unit_price")
+  totalPrice    Float         @map("total_price")
+  sellerId      String        @map("seller_id")
+  sellerName    String        @map("seller_name")
+
+  // Relations
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@map("order_items")
+}
+
+model OrderTimeline {
+  id          String     @id @default(uuid())
+  orderId     String     @map("order_id")
+  status      OrderStatus
+  description String
+  createdBy   String     @map("created_by")
+  createdAt   DateTime   @default(now()) @map("created_at")
+
+  // Relations
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@map("order_timelines")
+}
+
+// ============================================
+// PAYOUT MODEL
+// ============================================
+
+model Payout {
+  id                  String       @id @default(uuid())
+  sellerId            String       @map("seller_id")
+  amount              Float
+  commissionDeduction Float        @map("commission_deduction")
+  finalAmount         Float        @map("final_amount")
+  status              PayoutStatus @default(pending)
+  paymentMethod       String       @map("payment_method")
+  accountDetails      String       @map("account_details")
+  transactionId       String?      @map("transaction_id")
+  requestedAt         DateTime     @default(now()) @map("requested_at")
+  processedAt         DateTime?    @map("processed_at")
+  processedBy         String?      @map("processed_by")
+  notes               String?
+
+  // Relations
+  seller Seller @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+
+  @@map("payouts")
+}
+
+// ============================================
+// COUPON MODEL
+// ============================================
+
+model Coupon {
+  id                String       @id @default(uuid())
+  code              String       @unique
+  description       String
+  discountType      DiscountType @map("discount_type")
+  discountValue     Float        @map("discount_value")
+  minOrderAmount    Float?       @map("min_order_amount")
+  maxDiscountAmount Float?       @map("max_discount_amount")
+  usageLimit        Int?         @map("usage_limit")
+  usageCount        Int          @default(0) @map("usage_count")
+  startDate         DateTime     @map("start_date")
+  endDate           DateTime     @map("end_date")
+  applicableTo      String       @default("all") @map("applicable_to") // 'all', 'specific_sellers', 'specific_products'
+  sellerIds         String[]     @map("seller_ids")
+  productIds        String[]     @map("product_ids")
+  isActive          Boolean      @default(true) @map("is_active")
+  createdBy         String       @map("created_by")
+  createdAt         DateTime     @default(now()) @map("created_at")
+
+  @@map("coupons")
+}
+
+// ============================================
+// CONTACT QUERY MODELS
+// ============================================
+
+model ContactQuery {
+  id        String        @id @default(uuid())
+  name      String
+  email     String
+  phone     String?
+  subject   String
+  message   String
+  category  String
+  status    QueryStatus   @default(open)
+  priority  QueryPriority @default(medium)
+  assignedTo String?      @map("assigned_to")
+  createdAt DateTime      @default(now()) @map("created_at")
+  updatedAt DateTime      @updatedAt @map("updated_at")
+
+  // Relations
+  assignee   User?           @relation("AssignedTo", fields: [assignedTo], references: [id])
+  responses  QueryResponse[]
+
+  @@map("contact_queries")
+}
+
+model QueryResponse {
+  id           String   @id @default(uuid())
+  queryId      String   @map("query_id")
+  message      String
+  respondedBy  String   @map("responded_by")
+  respondedByName String @map("responded_by_name")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  // Relations
+  query    ContactQuery @relation(fields: [queryId], references: [id], onDelete: Cascade)
+  responder User        @relation(fields: [respondedBy], references: [id])
+
+  @@map("query_responses")
+}
+
+// ============================================
+// SUPPORT PAGE MODELS
+// ============================================
+
+model SupportPage {
+  id           String   @id @default(uuid())
+  slug         String   @unique
+  title        String
+  content      String   @db.Text
+  lastUpdated  DateTime @updatedAt @map("last_updated")
+  updatedBy    String   @map("updated_by")
+
+  // Relations
+  updater User @relation("UpdatedBy", fields: [updatedBy], references: [id])
+
+  @@map("support_pages")
+}
+
+model FAQ {
+  id        String   @id @default(uuid())
+  question  String
+  answer    String
+  category  String
+  order     Int      @default(0)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("faqs")
+}
+
+// ============================================
+// PLATFORM SETTINGS MODEL
+// ============================================
+
+model PlatformSettings {
+  id                    String   @id @default(uuid())
+  platformName          String   @map("platform_name")
+  platformLogo          String?  @map("platform_logo")
+  supportEmail          String   @map("support_email")
+  supportPhone          String   @map("support_phone")
+  defaultCommissionRate Float    @default(15) @map("default_commission_rate")
+  minPayoutAmount       Float    @default(1000) @map("min_payout_amount")
+  currency              String   @default("INR")
+  timezone              String   @default("Asia/Kolkata")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  @@map("platform_settings")
+}
