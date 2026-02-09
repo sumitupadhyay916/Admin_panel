@@ -5,15 +5,8 @@ import { StatCard } from '@/components/ui/stat-card';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/ui/status-badge';
-import { 
-  getDashboardStats, 
-  getRevenueChartData, 
-  getOrdersChartData,
-  mockOrders,
-  mockSellers,
-  mockProducts,
-} from '@/services/mockData';
-import type { DashboardStats, ChartData } from '@/types';
+import { dashboardApi, productsApi, sellersApi } from '@/services/api';
+import type { DashboardStats, ChartData, Order, Product } from '@/types';
 import {
   DollarSign,
   ShoppingBag,
@@ -42,23 +35,64 @@ export default function AdminDashboard() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [revenueData, setRevenueData] = useState<ChartData[]>([]);
   const [ordersData, setOrdersData] = useState<ChartData[]>([]);
+  const [recentOrders, setRecentOrders] = useState<Order[]>([]);
+  const [pendingProducts, setPendingProducts] = useState<Product[]>([]);
+  const [pendingProductsCount, setPendingProductsCount] = useState(0);
+  const [activeSellersCount, setActiveSellersCount] = useState(0);
 
   useEffect(() => {
     const loadData = async () => {
-      const [statsData, revData, ordData] = await Promise.all([
-        getDashboardStats(),
-        getRevenueChartData(),
-        getOrdersChartData(),
-      ]);
-      setStats(statsData);
-      setRevenueData(revData);
-      setOrdersData(ordData);
-    };
-    loadData();
-  }, []);
+      try {
+        const [
+          statsRes,
+          revenueRes,
+          ordersRes,
+          recentOrdersRes,
+          pendingProductsRes,
+          sellersRes,
+        ] = await Promise.all([
+          dashboardApi.getAdminDashboard(),
+          dashboardApi.getRevenueChart(),
+          dashboardApi.getOrdersChart(),
+          dashboardApi.getRecentOrders(5),
+          productsApi.getPendingProducts({ page: 1, limit: 5 }),
+          sellersApi.getSellers({ status: 'active', page: 1, limit: 1 }),
+        ]);
 
-  const recentOrders = mockOrders.slice(0, 5);
-  const pendingProducts = mockProducts.filter(p => p.status === 'pending').slice(0, 5);
+        if (statsRes.success && statsRes.data) {
+          setStats(statsRes.data as DashboardStats);
+        }
+        if (revenueRes.success && Array.isArray(revenueRes.data)) {
+          setRevenueData(revenueRes.data as ChartData[]);
+        }
+        if (ordersRes.success && Array.isArray(ordersRes.data)) {
+          setOrdersData(ordersRes.data as ChartData[]);
+        }
+        if (recentOrdersRes.success && Array.isArray(recentOrdersRes.data)) {
+          setRecentOrders(recentOrdersRes.data as Order[]);
+        }
+        if (pendingProductsRes.success) {
+          if (Array.isArray(pendingProductsRes.data)) {
+            setPendingProducts(pendingProductsRes.data as Product[]);
+          }
+          if (pendingProductsRes.meta?.total != null) {
+            setPendingProductsCount(pendingProductsRes.meta.total);
+          }
+        }
+        if (sellersRes.success) {
+          if (sellersRes.meta?.total != null) {
+            setActiveSellersCount(sellersRes.meta.total);
+          } else if (Array.isArray(sellersRes.data)) {
+            setActiveSellersCount(sellersRes.data.length);
+          }
+        }
+      } catch (error) {
+        console.error('Failed to load admin dashboard data', error);
+      }
+    };
+
+    void loadData();
+  }, []);
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('en-IN', {
@@ -98,7 +132,7 @@ export default function AdminDashboard() {
         />
         <StatCard
           title="Active Sellers"
-          value={mockSellers.filter(s => s.status === 'active').length.toString()}
+          value={activeSellersCount.toString()}
           icon={Store}
         />
       </div>
@@ -113,7 +147,7 @@ export default function AdminDashboard() {
         />
         <StatCard
           title="Pending Products"
-          value={mockProducts.filter(p => p.status === 'pending').length}
+          value={pendingProductsCount}
           icon={AlertTriangle}
           className="border-l-4 border-l-orange-500"
         />

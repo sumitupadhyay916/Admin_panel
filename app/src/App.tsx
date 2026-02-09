@@ -13,6 +13,7 @@ import SellerManagement from '@/pages/super-admin/SellerManagement';
 import ProductsManagement from '@/pages/super-admin/Products';
 import OrdersManagement from '@/pages/super-admin/Orders';
 import PayoutsManagement from '@/pages/super-admin/Payouts';
+import Categories from '@/pages/super-admin/Categories';
 import SupportPages from '@/pages/super-admin/SupportPages';
 
 // Admin Pages
@@ -101,6 +102,7 @@ function App() {
           <Route path="/super-admin/sellers" element={<SellerManagement />} />
           <Route path="/super-admin/products" element={<ProductsManagement />} />
           <Route path="/super-admin/orders" element={<OrdersManagement />} />
+          <Route path="/super-admin/categories" element={<Categories />} />
           <Route path="/super-admin/payouts" element={<PayoutsManagement />} />
           <Route path="/super-admin/support-pages" element={<SupportPages />} />
           <Route path="/super-admin/support-pages/:slug" element={<SupportPages />} />
@@ -118,6 +120,7 @@ function App() {
           <Route path="/admin/sellers" element={<SellerManagement />} />
           <Route path="/admin/products" element={<ProductsManagement />} />
           <Route path="/admin/orders" element={<OrdersManagement />} />
+          <Route path="/admin/categories" element={<Categories />} />
           <Route path="/admin/payouts" element={<PayoutsManagement />} />
           <Route path="/admin/support-pages" element={<SupportPages />} />
           <Route path="/admin/support-pages/:slug" element={<SupportPages />} />

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/page-header';
 import { StatCard } from '@/components/ui/stat-card';
@@ -6,10 +7,8 @@ import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Progress } from '@/components/ui/progress';
 import { useAuthStore } from '@/store/authStore';
-import { 
-  mockOrders,
-  mockProducts,
-} from '@/services/mockData';
+import { dashboardApi, sellersApi } from '@/services/api';
+import type { Order, Product, ChartData } from '@/types';
 import {
   ShoppingBag,
   Package,
@@ -35,23 +34,12 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 
-// Mock sales data for seller
-const salesData = [
-  { name: 'Jan', sales: 15000, orders: 8 },
-  { name: 'Feb', sales: 22000, orders: 12 },
-  { name: 'Mar', sales: 18000, orders: 10 },
-  { name: 'Apr', sales: 28000, orders: 15 },
-  { name: 'May', sales: 32000, orders: 18 },
-  { name: 'Jun', sales: 29000, orders: 16 },
-];
-
 export default function SellerDashboard() {
   const { user } = useAuthStore();
   const seller = user as any; // Type assertion for seller data
-
-  // Filter data for current seller
-  const sellerOrders = mockOrders.filter(o => o.items.some(i => i.sellerId === user?.id));
-  const sellerProducts = mockProducts.filter(p => p.sellerId === user?.id);
+  const [sellerOrders, setSellerOrders] = useState<Order[]>([]);
+  const [sellerProducts, setSellerProducts] = useState<Product[]>([]);
+  const [salesData, setSalesData] = useState<ChartData[]>([]);
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('en-IN', {
@@ -69,11 +57,60 @@ export default function SellerDashboard() {
     pendingBalance: seller?.pendingBalance || 0,
     pendingOrders: sellerOrders.filter(o => o.orderStatus === 'pending').length,
     lowStockProducts: sellerProducts.filter(p => p.stockQuantity <= p.lowStockThreshold).length,
-    averageRating: sellerProducts.reduce((acc, p) => acc + p.rating, 0) / sellerProducts.length || 0,
+    averageRating: sellerProducts.reduce((acc, p) => acc + p.rating, 0) / (sellerProducts.length || 1),
   };
 
   const recentOrders = sellerOrders.slice(0, 5);
   const lowStockItems = sellerProducts.filter(p => p.stockQuantity <= p.lowStockThreshold).slice(0, 5);
+
+  useEffect(() => {
+    const loadData = async () => {
+      if (!user) return;
+      try {
+        const [ordersRes, productsRes, revenueRes, ordersChartRes] = await Promise.all([
+          sellersApi.getSellerOrders(user.id, { page: 1, limit: 50 }),
+          sellersApi.getSellerProducts(user.id, { page: 1, limit: 100 }),
+          dashboardApi.getRevenueChart(),
+          dashboardApi.getOrdersChart(),
+        ]);
+
+        if (ordersRes.success && Array.isArray(ordersRes.data)) {
+          setSellerOrders(ordersRes.data as Order[]);
+        }
+        if (productsRes.success && Array.isArray(productsRes.data)) {
+          setSellerProducts(productsRes.data as Product[]);
+        }
+        if (
+          revenueRes.success &&
+          Array.isArray(revenueRes.data) &&
+          ordersChartRes.success &&
+          Array.isArray(ordersChartRes.data)
+        ) {
+          const byName = new Map<string, { name: string; sales?: number; orders?: number }>();
+
+          (revenueRes.data as ChartData[]).forEach((item) => {
+            const name = item.name;
+            const existing = byName.get(name) || { name };
+            const sales = typeof (item as any).revenue === 'number' ? (item as any).revenue : (item.value as number | undefined) || 0;
+            byName.set(name, { ...existing, sales });
+          });
+
+          (ordersChartRes.data as ChartData[]).forEach((item) => {
+            const name = item.name;
+            const existing = byName.get(name) || { name };
+            const orders = typeof (item as any).orders === 'number' ? (item as any).orders : (item.value as number | undefined) || 0;
+            byName.set(name, { ...existing, orders });
+          });
+
+          setSalesData(Array.from(byName.values()));
+        }
+      } catch (error) {
+        console.error('Failed to load seller dashboard data', error);
+      }
+    };
+
+    void loadData();
+  }, [user]);
 
   return (
     <div className="space-y-6">

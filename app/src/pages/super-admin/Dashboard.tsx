@@ -5,16 +5,8 @@ import { StatCard } from '@/components/ui/stat-card';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/ui/status-badge';
-import { 
-  getDashboardStats, 
-  getRevenueChartData, 
-  getOrdersChartData, 
-  getCategoryChartData,
-  mockOrders,
-  mockPayouts,
-  mockContactQueries,
-} from '@/services/mockData';
-import type { DashboardStats, ChartData } from '@/types';
+import { dashboardApi } from '@/services/api';
+import type { DashboardStats, ChartData, Order, Payout, ContactQuery } from '@/types';
 import {
   DollarSign,
   ShoppingBag,
@@ -50,26 +42,59 @@ export default function SuperAdminDashboard() {
   const [revenueData, setRevenueData] = useState<ChartData[]>([]);
   const [ordersData, setOrdersData] = useState<ChartData[]>([]);
   const [categoryData, setCategoryData] = useState<ChartData[]>([]);
+  const [recentOrders, setRecentOrders] = useState<Order[]>([]);
+  const [pendingPayouts, setPendingPayouts] = useState<Payout[]>([]);
+  const [openQueries, setOpenQueries] = useState<ContactQuery[]>([]);
 
   useEffect(() => {
     const loadData = async () => {
-      const [statsData, revData, ordData, catData] = await Promise.all([
-        getDashboardStats(),
-        getRevenueChartData(),
-        getOrdersChartData(),
-        getCategoryChartData(),
-      ]);
-      setStats(statsData);
-      setRevenueData(revData);
-      setOrdersData(ordData);
-      setCategoryData(catData);
-    };
-    loadData();
-  }, []);
+      try {
+        const [
+          statsRes,
+          revenueRes,
+          ordersRes,
+          categoryRes,
+          recentOrdersRes,
+          pendingPayoutsRes,
+          openQueriesRes,
+        ] = await Promise.all([
+          dashboardApi.getSuperAdminDashboard(),
+          dashboardApi.getRevenueChart(),
+          dashboardApi.getOrdersChart(),
+          dashboardApi.getCategoryChart(),
+          dashboardApi.getRecentOrders(5),
+          dashboardApi.getPendingPayouts(5),
+          dashboardApi.getOpenQueries(5),
+        ]);
 
-  const recentOrders = mockOrders.slice(0, 5);
-  const pendingPayouts = mockPayouts.filter(p => p.status === 'pending').slice(0, 5);
-  const openQueries = mockContactQueries.filter(q => q.status === 'open' || q.status === 'in_progress').slice(0, 5);
+        if (statsRes.success && statsRes.data) {
+          setStats(statsRes.data as DashboardStats);
+        }
+        if (revenueRes.success && Array.isArray(revenueRes.data)) {
+          setRevenueData(revenueRes.data as ChartData[]);
+        }
+        if (ordersRes.success && Array.isArray(ordersRes.data)) {
+          setOrdersData(ordersRes.data as ChartData[]);
+        }
+        if (categoryRes.success && Array.isArray(categoryRes.data)) {
+          setCategoryData(categoryRes.data as ChartData[]);
+        }
+        if (recentOrdersRes.success && Array.isArray(recentOrdersRes.data)) {
+          setRecentOrders(recentOrdersRes.data as Order[]);
+        }
+        if (pendingPayoutsRes.success && Array.isArray(pendingPayoutsRes.data)) {
+          setPendingPayouts(pendingPayoutsRes.data as Payout[]);
+        }
+        if (openQueriesRes.success && Array.isArray(openQueriesRes.data)) {
+          setOpenQueries(openQueriesRes.data as ContactQuery[]);
+        }
+      } catch (error) {
+        console.error('Failed to load dashboard data', error);
+      }
+    };
+
+    void loadData();
+  }, []);
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('en-IN', {
@@ -84,31 +109,31 @@ export default function SuperAdminDashboard() {
       <PageHeader
         title="Super Admin Dashboard"
         description="Welcome back! Here's an overview of your marketplace."
-        badge="Super Admin"
+        // badge="Super Admin"
       />
 
       {/* Stats Grid */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           title="Total Revenue"
-          value={stats ? formatCurrency(stats.totalRevenue) : 'Loading...'}
+          value={stats ? formatCurrency(stats.totalRevenue) : '₹0'}
           change={stats?.revenueChange}
           icon={DollarSign}
         />
         <StatCard
           title="Total Orders"
-          value={stats?.totalOrders.toLocaleString() || 'Loading...'}
+          value={stats?.totalOrders.toLocaleString() || '0'}
           change={stats?.ordersChange}
           icon={ShoppingBag}
         />
         <StatCard
           title="Total Products"
-          value={stats?.totalProducts.toLocaleString() || 'Loading...'}
+          value={stats?.totalProducts.toLocaleString() || '0'}
           icon={Package}
         />
         <StatCard
           title="Total Sellers"
-          value={stats?.totalSellers.toString() || 'Loading...'}
+          value={stats?.totalSellers.toString() || '0'}
           icon={Store}
         />
       </div>
@@ -122,8 +147,8 @@ export default function SuperAdminDashboard() {
           className="border-l-4 border-l-yellow-500"
         />
         <StatCard
-          title="Low Stock Products"
-          value={stats?.lowStockProducts || 0}
+          title="Total Admins"
+          value={stats?.totalAdmins || 0}
           icon={AlertTriangle}
           className="border-l-4 border-l-red-500"
         />

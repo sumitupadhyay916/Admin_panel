@@ -37,6 +37,17 @@ export interface Seller extends User {
   availableBalance: number;
   pendingBalance: number;
   createdBy: string;
+  admin?: {
+    id: string;
+    name: string;
+    email: string;
+  };
+  createdByUser?: {
+    id: string;
+    name: string;
+    email: string;
+    role: UserRole;
+  };
 }
 
 export interface Consumer extends User {
@@ -70,8 +81,20 @@ export type ReligionCategory = 'Hindu' | 'Buddhist' | 'Jain' | 'Sikh' | 'Univers
 export type PackagingType = 'Box' | 'Velvet Box' | 'Wooden Case' | 'Gift Wrap' | 'Standard';
 export type Occasion = 'Diwali' | 'Puja' | 'Wedding' | 'Festival' | 'Housewarming' | 'Birthday' | 'Anniversary' | 'Corporate' | 'Daily Worship' | 'Tuesday Special' | 'Navratri' | 'Ganesh Chaturthi' | 'Vasant Panchami';
 
+export interface Category {
+  id: number;
+  cid: string;
+  name: string;
+  status: 'active' | 'inactive';
+  noOfProducts: number;
+  productCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Product {
-  id: string;
+  id: number;
+  pid: string;
   name: string;
   description: string;
   deity: Deity;
@@ -85,14 +108,14 @@ export interface Product {
   fragile: boolean;
   price: number;
   comparePrice?: number;
-  stockQuantity: number;
+  stock: 'available' | 'unavailable';
   lowStockThreshold: number;
   images: string[];
-  rating: number;
   reviewCount: number;
   sellerId: string;
   sellerName: string;
-  status: 'active' | 'inactive' | 'pending' | 'rejected';
+  categoryId: number;
+  categoryName: string;
   isFeatured: boolean;
   tags: string[];
   createdAt: string;

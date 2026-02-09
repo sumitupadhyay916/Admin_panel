@@ -1,11 +1,11 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { PageHeader } from '@/components/ui/page-header';
 import { DataTable } from '@/components/ui/data-table';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { mockOrders } from '@/services/mockData';
+import { ordersApi } from '@/services/api';
 import type { Order } from '@/types';
 import type { ColumnDef } from '@tanstack/react-table';
 import { 
@@ -33,14 +33,38 @@ import {
 } from '@/components/ui/dialog';
 
 export default function OrdersManagement() {
-  const [orders, setOrders] = useState<Order[]>(mockOrders);
+  const [orders, setOrders] = useState<Order[]>([]);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [isViewDialogOpen, setIsViewDialogOpen] = useState(false);
 
-  const handleUpdateStatus = (orderId: string, status: Order['orderStatus']) => {
-    setOrders(orders.map(o => 
-      o.id === orderId ? { ...o, orderStatus: status, updatedAt: new Date().toISOString() } : o
-    ));
+  useEffect(() => {
+    const loadOrders = async () => {
+      try {
+        const response = await ordersApi.getOrders({ page: 1, limit: 100 });
+        if (response.success && Array.isArray(response.data)) {
+          setOrders(response.data as Order[]);
+        } else {
+          setOrders([]);
+        }
+      } catch (error) {
+        console.error('Failed to load orders', error);
+        setOrders([]);
+      }
+    };
+
+    void loadOrders();
+  }, []);
+
+  const handleUpdateStatus = async (orderId: string, status: Order['orderStatus']) => {
+    try {
+      const response = await ordersApi.updateOrderStatus(orderId, { status });
+      if (response.success && response.data) {
+        const updated = response.data as Order;
+        setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+      }
+    } catch (error) {
+      console.error('Failed to update order status', error);
+    }
   };
 
   const openViewDialog = (order: Order) => {
@@ -193,7 +217,7 @@ export default function OrdersManagement() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Global Orders"
+        title="Orders"
         description="Manage all orders across the marketplace"
         icon={ShoppingCart}
       />

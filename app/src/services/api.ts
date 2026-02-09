@@ -7,8 +7,9 @@ import type {
 import type { User, UserRole, SuperAdmin } from "@/types";
 import { mockAdmins, mockSellers } from "@/services/mockData";
 
-// Toggle this flag to switch between mock auth and real backend auth
-const USE_MOCK_AUTH = true;
+// Toggle this flag via env to switch between mock auth and real backend auth
+// Defaults to real backend when not explicitly set
+const USE_MOCK_AUTH = import.meta.env.VITE_USE_MOCK_AUTH === "true";
 
 // API base URL
 const API_BASE_URL =
@@ -275,6 +276,7 @@ export interface CreateSellerRequest {
   businessAddress: string;
   gstNumber?: string;
   commissionRate?: number;
+  adminEmail: string;
 }
 
 export interface UpdateSellerRequest {
@@ -283,6 +285,8 @@ export interface UpdateSellerRequest {
   gstNumber?: string;
   commissionRate?: number;
   status?: string;
+  name?: string;
+  phone?: string;
 }
 
 export const sellersApi = {
@@ -343,27 +347,12 @@ export const sellersApi = {
 
 export interface CreateProductRequest {
   name: string;
-  description: string;
-  deity: string;
-  material: string;
-  height: number;
-  weight: number;
-  handcrafted?: boolean;
-  occasion?: string[];
-  religionCategory: string;
-  packagingType: string;
-  fragile?: boolean;
-  price: number;
-  comparePrice?: number;
-  stockQuantity: number;
-  lowStockThreshold?: number;
-  images: string[];
-  tags?: string[];
-}
-
-export interface UpdateProductRequest {
-  name?: string;
+  categoryId?: number;
   description?: string;
+  price: number;
+  stock?: 'available' | 'unavailable';
+  sellerId?: string;
+  // Optional fields for full product creation
   deity?: string;
   material?: string;
   height?: number;
@@ -373,15 +362,35 @@ export interface UpdateProductRequest {
   religionCategory?: string;
   packagingType?: string;
   fragile?: boolean;
-  price?: number;
   comparePrice?: number;
   stockQuantity?: number;
   lowStockThreshold?: number;
   images?: string[];
   tags?: string[];
-  status?: string;
+}
+
+export interface UpdateProductRequest {
+  name?: string;
+  categoryId?: number;
+  description?: string;
+  price?: number;
+  stock?: 'available' | 'unavailable';
+  deity?: string;
+  material?: string;
+  height?: number;
+  weight?: number;
+  handcrafted?: boolean;
+  occasion?: string[];
+  religionCategory?: string;
+  packagingType?: string;
+  fragile?: boolean;
+  comparePrice?: number;
+  lowStockThreshold?: number;
+  images?: string[];
+  tags?: string[];
   isFeatured?: boolean;
 }
+
 
 export const productsApi = {
   getProducts: async (params?: PaginationParams & { 
@@ -407,32 +416,32 @@ export const productsApi = {
     return response.data;
   },
 
-  updateProduct: async (id: string, data: UpdateProductRequest): Promise<ApiResponse<unknown>> => {
+  updateProduct: async (id: string | number, data: UpdateProductRequest): Promise<ApiResponse<unknown>> => {
     const response = await apiClient.put(`/products/${id}`, data);
     return response.data;
   },
 
-  deleteProduct: async (id: string): Promise<ApiResponse<null>> => {
+  deleteProduct: async (id: string | number): Promise<ApiResponse<null>> => {
     const response = await apiClient.delete(`/products/${id}`);
     return response.data;
   },
 
-  approveProduct: async (id: string): Promise<ApiResponse<unknown>> => {
+  approveProduct: async (id: string | number): Promise<ApiResponse<unknown>> => {
     const response = await apiClient.post(`/products/${id}/approve`);
     return response.data;
   },
 
-  rejectProduct: async (id: string, reason?: string): Promise<ApiResponse<unknown>> => {
+  rejectProduct: async (id: string | number, reason?: string): Promise<ApiResponse<unknown>> => {
     const response = await apiClient.post(`/products/${id}/reject`, { reason });
     return response.data;
   },
 
-  updateStock: async (id: string, quantity: number, reason: string): Promise<ApiResponse<unknown>> => {
-    const response = await apiClient.post(`/products/${id}/stock`, { quantity, reason });
+  updateStock: async (id: string | number, stock: 'available' | 'unavailable'): Promise<ApiResponse<unknown>> => {
+    const response = await apiClient.post(`/products/${id}/stock`, { stock });
     return response.data;
   },
 
-  getInventoryMovements: async (id: string): Promise<ApiResponse<unknown[]>> => {
+  getInventoryMovements: async (id: string | number): Promise<ApiResponse<unknown[]>> => {
     const response = await apiClient.get(`/products/${id}/inventory`);
     return response.data;
   },
@@ -614,6 +623,63 @@ export const couponsApi = {
 
   validateCoupon: async (code: string, orderAmount: number): Promise<ApiResponse<unknown>> => {
     const response = await apiClient.post('/coupons/validate', { code, orderAmount });
+    return response.data;
+  },
+};
+
+// ============================================
+// CATEGORIES API
+// ============================================
+
+export interface CreateCategoryRequest {
+  name: string;
+  status?: 'active' | 'inactive';
+}
+
+export interface UpdateCategoryRequest {
+  name?: string;
+  status?: 'active' | 'inactive';
+}
+
+export const categoriesApi = {
+  getCategories: async (params?: PaginationParams): Promise<ApiResponse<unknown[]>> => {
+    const response = await apiClient.get('/categories', { params });
+    return response.data;
+  },
+
+  getCategoryById: async (id: string): Promise<ApiResponse<unknown>> => {
+    const response = await apiClient.get(`/categories/${id}`);
+    return response.data;
+  },
+
+  createCategory: async (data: CreateCategoryRequest): Promise<ApiResponse<unknown>> => {
+    const response = await apiClient.post('/categories', data);
+    return response.data;
+  },
+
+  updateCategory: async (id: string, data: UpdateCategoryRequest): Promise<ApiResponse<unknown>> => {
+    const response = await apiClient.put(`/categories/${id}`, data);
+    return response.data;
+  },
+
+  deleteCategory: async (id: string): Promise<ApiResponse<null>> => {
+    const response = await apiClient.delete(`/categories/${id}`);
+    return response.data;
+  },
+};
+
+// ============================================
+// ADMIN CATEGORIES API
+// ============================================
+
+export const adminCategoriesApi = {
+  getAdminCategories: async (adminId: string): Promise<ApiResponse<unknown[]>> => {
+    const response = await apiClient.get(`/admin-categories/${adminId}`);
+    return response.data;
+  },
+
+  assignCategoriesToAdmin: async (adminId: string, categoryIds: number[]): Promise<ApiResponse<unknown[]>> => {
+    const response = await apiClient.post(`/admin-categories/${adminId}`, { categoryIds });
     return response.data;
   },
 };

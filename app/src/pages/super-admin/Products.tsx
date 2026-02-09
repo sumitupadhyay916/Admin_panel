@@ -1,64 +1,264 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useAuthStore } from '@/store/authStore';
 import { PageHeader } from '@/components/ui/page-header';
 import { DataTable } from '@/components/ui/data-table';
-import { StatusBadge } from '@/components/ui/status-badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
-import { mockProducts } from '@/services/mockData';
-import type { Product } from '@/types';
+import { Input } from '@/components/ui/input';
+import { productsApi, categoriesApi, sellersApi } from '@/services/api';
+import type { Product, Category, Seller } from '@/types';
 import type { ColumnDef } from '@tanstack/react-table';
 import { 
   Package,
   Eye,
-  CheckCircle,
-  XCircle,
-  Star,
-  MoreHorizontal,
-  Filter,
+  Plus,
+  Edit2,
+  Trash2,
 } from 'lucide-react';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@/components/ui/form';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import * as z from 'zod';
+import { toast } from 'sonner';
+
+const productFormSchema = z.object({
+  name: z.string().min(1, 'Product name is required').min(2, 'Product name must be at least 2 characters'),
+  categoryId: z.string().min(1, 'Category is required'),
+  sellerId: z.string().min(1, 'Seller is required'),
+  price: z.number().min(0.01, 'Price must be greater than 0'),
+  stock: z.enum(['available', 'unavailable']),
+});
+
+type ProductFormValues = z.infer<typeof productFormSchema>;
 
 export default function ProductsManagement() {
-  const [products, setProducts] = useState<Product[]>(mockProducts);
+  const { user } = useAuthStore();
+  const isAdmin = user?.role === 'admin';
+  const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [sellers, setSellers] = useState<Seller[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [deletingProduct, setDeletingProduct] = useState<Product | null>(null);
   const [isViewDialogOpen, setIsViewDialogOpen] = useState(false);
+  const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+  const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
 
-  const handleApproveProduct = (productId: string) => {
-    setProducts(products.map(p => 
-      p.id === productId ? { ...p, status: 'active' as const } : p
-    ));
-  };
+  const form = useForm<ProductFormValues>({
+    resolver: zodResolver(productFormSchema),
+    defaultValues: {
+      name: '',
+      categoryId: '',
+      sellerId: '',
+      price: 0,
+      stock: 'available',
+    },
+  });
 
-  const handleRejectProduct = (productId: string) => {
-    setProducts(products.map(p => 
-      p.id === productId ? { ...p, status: 'rejected' as const } : p
-    ));
-  };
+  const editForm = useForm<ProductFormValues>({
+    resolver: zodResolver(productFormSchema),
+    defaultValues: {
+      name: '',
+      categoryId: '',
+      sellerId: '',
+      price: 0,
+      stock: 'available',
+    },
+  });
 
-  const handleToggleFeatured = (productId: string) => {
-    setProducts(products.map(p => 
-      p.id === productId ? { ...p, isFeatured: !p.isFeatured } : p
-    ));
+  const loadProducts = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const response = await productsApi.getProducts({ page: 1, limit: 1000 });
+      if (response.success && Array.isArray(response.data)) {
+        setProducts(response.data as Product[]);
+      } else {
+        setProducts([]);
+      }
+    } catch (error) {
+      console.error('Failed to load products', error);
+      toast.error('Failed to load products');
+      setProducts([]);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const loadCategories = useCallback(async () => {
+    try {
+      const response = await categoriesApi.getCategories({ page: 1, limit: 1000 });
+      if (response.success && Array.isArray(response.data)) {
+        setCategories(response.data as Category[]);
+      } else {
+        setCategories([]);
+      }
+    } catch (error) {
+      console.error('Failed to load categories', error);
+      setCategories([]);
+    }
+  }, []);
+
+  const loadSellers = useCallback(async () => {
+    try {
+      const response = await sellersApi.getSellers({ page: 1, limit: 1000 });
+      if (response.success && Array.isArray(response.data)) {
+        setSellers(response.data as Seller[]);
+      } else {
+        setSellers([]);
+      }
+    } catch (error) {
+      console.error('Failed to load sellers', error);
+      setSellers([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadProducts();
+    void loadCategories();
+    void loadSellers();
+  }, [loadProducts, loadCategories, loadSellers]);
+
+  const handleCreateProduct = async (values: ProductFormValues) => {
+    try {
+      setIsLoading(true);
+      const response = await productsApi.createProduct({
+        name: values.name,
+        categoryId: parseInt(values.categoryId, 10),
+        sellerId: values.sellerId,
+        price: values.price,
+        stock: values.stock,
+      });
+      if (response.success && response.data) {
+        toast.success('Product created successfully');
+        setIsAddDialogOpen(false);
+        form.reset({
+          name: '',
+          categoryId: '',
+          sellerId: '',
+          price: 0,
+          stock: 'available',
+        });
+        await loadProducts();
+        await loadCategories(); // Refresh categories to update product count
+      } else {
+        toast.error(response.message || 'Failed to create product');
+      }
+    } catch (error: any) {
+      console.error('Error creating product:', error);
+      const errorMessage = error?.response?.data?.message || error?.message || 'Failed to create product';
+      toast.error(errorMessage);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const openViewDialog = (product: Product) => {
     setSelectedProduct(product);
     setIsViewDialogOpen(true);
+  };
+
+  const openEditDialog = useCallback((product: Product) => {
+    setEditingProduct(product);
+    editForm.reset({
+      name: product.name,
+      categoryId: product.categoryId.toString(),
+      sellerId: product.sellerId || '',
+      price: product.price,
+      stock: product.stock,
+    });
+    setIsEditDialogOpen(true);
+  }, [editForm]);
+
+  const handleUpdateProduct = async (values: ProductFormValues) => {
+    if (!editingProduct) return;
+
+    try {
+      setIsLoading(true);
+      const response = await productsApi.updateProduct(editingProduct.id, {
+        name: values.name,
+        categoryId: parseInt(values.categoryId, 10),
+        sellerId: values.sellerId,
+        price: values.price,
+        stock: values.stock,
+      });
+      if (response.success && response.data) {
+        toast.success('Product updated successfully');
+        setIsEditDialogOpen(false);
+        setEditingProduct(null);
+        editForm.reset({
+          name: '',
+          categoryId: '',
+          sellerId: '',
+          price: 0,
+          stock: 'available',
+        });
+        await loadProducts();
+        await loadCategories(); // Refresh categories to update product count
+      } else {
+        toast.error(response.message || 'Failed to update product');
+      }
+    } catch (error: any) {
+      console.error('Error updating product:', error);
+      const errorMessage = error?.response?.data?.message || error?.message || 'Failed to update product';
+      toast.error(errorMessage);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const openDeleteDialog = useCallback((product: Product) => {
+    setDeletingProduct(product);
+    setIsDeleteDialogOpen(true);
+  }, []);
+
+  const handleDeleteProduct = async () => {
+    if (!deletingProduct) return;
+
+    try {
+      setIsLoading(true);
+      const response = await productsApi.deleteProduct(deletingProduct.id);
+      if (response.success) {
+        toast.success('Product deleted successfully');
+        setIsDeleteDialogOpen(false);
+        setDeletingProduct(null);
+        await loadProducts();
+        await loadCategories(); // Refresh categories to update product count
+      } else {
+        toast.error(response.message || 'Failed to delete product');
+      }
+    } catch (error: any) {
+      console.error('Error deleting product:', error);
+      const errorMessage = error?.response?.data?.message || error?.message || 'Failed to delete product';
+      toast.error(errorMessage);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const formatCurrency = (value: number) => {
@@ -90,17 +290,33 @@ export default function ProductsManagement() {
       enableHiding: false,
     },
     {
+      accessorKey: 'id',
+      header: 'ID',
+      cell: ({ row }: { row: { original: Product } }) => (
+        <div className="font-medium">{row.original.id}</div>
+      ),
+    },
+    {
+      accessorKey: 'pid',
+      header: 'PID',
+      cell: ({ row }: { row: { original: Product } }) => (
+        <div className="font-mono text-xs text-muted-foreground">{row.original.pid}</div>
+      ),
+    },
+    {
       accessorKey: 'name',
-      header: 'Product',
+      header: 'Products',
       cell: ({ row }: { row: { original: Product } }) => {
         const product = row.original;
         return (
           <div className="flex items-center gap-3">
-            <img
-              src={product.images[0] || 'https://via.placeholder.com/50'}
-              alt={product.name}
-              className="h-12 w-12 rounded-lg object-cover"
-            />
+            {product.images && product.images.length > 0 && (
+              <img
+                src={product.images[0]}
+                alt={product.name}
+                className="h-12 w-12 rounded-lg object-cover"
+              />
+            )}
             <div>
               <p className="font-medium text-gray-900 dark:text-white">{product.name}</p>
               <p className="text-xs text-gray-500 dark:text-gray-400">{product.sellerName}</p>
@@ -110,22 +326,16 @@ export default function ProductsManagement() {
       },
     },
     {
-      accessorKey: 'deity',
-      header: 'Deity',
-      cell: ({ row }: { row: { original: Product } }) => (
-        <Badge variant="outline" className="dark:border-gray-600 dark:text-gray-300">
-          {row.original.deity}
-        </Badge>
-      ),
-    },
-    {
-      accessorKey: 'material',
-      header: 'Material',
-      cell: ({ row }: { row: { original: Product } }) => (
-        <span className="text-sm text-gray-600 dark:text-gray-400">
-          {row.original.material}
-        </span>
-      ),
+      accessorKey: 'categoryName',
+      header: 'Categories',
+      cell: ({ row }: { row: { original: Product } }) => {
+        const product = row.original;
+        return (
+          <div>
+            <p className="font-medium text-gray-900 dark:text-white">{product.categoryName || 'Uncategorized'}</p>
+          </div>
+        );
+      },
     },
     {
       accessorKey: 'price',
@@ -144,141 +354,121 @@ export default function ProductsManagement() {
       ),
     },
     {
-      accessorKey: 'stockQuantity',
+      accessorKey: 'stock',
       header: 'Stock',
       cell: ({ row }: { row: { original: Product } }) => {
-        const product = row.original;
-        const isLowStock = product.stockQuantity <= product.lowStockThreshold;
+        const stock = row.original.stock;
         return (
-          <div className="flex items-center gap-2">
-            <span className={`text-sm ${isLowStock ? 'text-red-600 font-medium' : 'text-gray-600 dark:text-gray-400'}`}>
-              {product.stockQuantity}
-            </span>
-            {isLowStock && (
-              <Badge variant="destructive" className="text-xs">Low</Badge>
-            )}
+          <Badge variant={stock === 'available' ? 'default' : 'secondary'}>
+            {stock === 'available' ? 'Available' : 'Unavailable'}
+          </Badge>
+        );
+      },
+    },
+    {
+      accessorKey: 'createdAt',
+      header: 'Created',
+      cell: ({ row }: { row: { original: Product } }) => {
+        const date = new Date(row.original.createdAt);
+        return (
+          <div className="text-sm">
+            {date.toLocaleDateString('en-GB')} {date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
           </div>
         );
       },
     },
     {
-      accessorKey: 'status',
-      header: 'Status',
-      cell: ({ row }) => <StatusBadge status={row.original.status} />,
-    },
-    {
-      accessorKey: 'rating',
-      header: 'Rating',
-      cell: ({ row }) => (
-        <div className="flex items-center gap-1">
-          <Star className="h-4 w-4 fill-yellow-400 text-yellow-400" />
-          <span className="text-sm text-gray-900 dark:text-white">
-            {row.original.rating}
-          </span>
-          <span className="text-xs text-gray-500 dark:text-gray-400">
-            ({row.original.reviewCount})
-          </span>
-        </div>
-      ),
-    },
-    {
       id: 'actions',
+      header: '',
       cell: ({ row }) => {
         const product = row.original;
         return (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm">
-                <MoreHorizontal className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="dark:border-gray-700 dark:bg-gray-800">
-              <DropdownMenuLabel className="dark:text-gray-300">Actions</DropdownMenuLabel>
-              <DropdownMenuSeparator className="dark:border-gray-700" />
-              <DropdownMenuItem onClick={() => openViewDialog(product)} className="dark:text-gray-300">
-                <Eye className="mr-2 h-4 w-4" />
-                View Details
-              </DropdownMenuItem>
-              {product.status === 'pending' && (
-                <>
-                  <DropdownMenuItem 
-                    onClick={() => handleApproveProduct(product.id)}
-                    className="text-green-600"
-                  >
-                    <CheckCircle className="mr-2 h-4 w-4" />
-                    Approve
-                  </DropdownMenuItem>
-                  <DropdownMenuItem 
-                    onClick={() => handleRejectProduct(product.id)}
-                    className="text-red-600"
-                  >
-                    <XCircle className="mr-2 h-4 w-4" />
-                    Reject
-                  </DropdownMenuItem>
-                </>
-              )}
-              <DropdownMenuItem onClick={() => handleToggleFeatured(product.id)} className="dark:text-gray-300">
-                <Star className={`mr-2 h-4 w-4 ${product.isFeatured ? 'fill-yellow-400 text-yellow-400' : ''}`} />
-                {product.isFeatured ? 'Remove Featured' : 'Mark Featured'}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => openViewDialog(product)}
+              className="h-8 w-8 p-0"
+              title="View Details"
+            >
+              <Eye className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => openEditDialog(product)}
+              className="h-8 w-8 p-0"
+              title="Edit Product"
+            >
+              <Edit2 className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => openDeleteDialog(product)}
+              className="h-8 w-8 p-0 text-destructive hover:text-destructive"
+              title="Delete Product"
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </div>
         );
       },
     },
-  ], []);
+  ], [openEditDialog, openDeleteDialog]);
 
-  const pendingCount = products.filter(p => p.status === 'pending').length;
-  const lowStockCount = products.filter(p => p.stockQuantity <= p.lowStockThreshold).length;
+  const totalProducts = products.length;
+  const availableProducts = products.filter(p => p.stock === 'available').length;
+  const unavailableProducts = products.filter(p => p.stock === 'unavailable').length;
   const featuredCount = products.filter(p => p.isFeatured).length;
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Global Products"
+        title="All Categories Products"
         description="Manage all products across the marketplace"
         icon={Package}
       />
 
       {/* Stats */}
       <div className="grid gap-4 sm:grid-cols-4">
-        <Card className="dark:border-gray-700 dark:bg-gray-800">
+        <Card>
           <CardContent className="flex items-center gap-4 p-4">
             <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-100 dark:bg-blue-900">
               <Package className="h-5 w-5 text-blue-600 dark:text-blue-400" />
             </div>
             <div>
               <p className="text-sm text-gray-600 dark:text-gray-400">Total Products</p>
-              <p className="text-xl font-bold text-gray-900 dark:text-white">{products.length}</p>
+              <p className="text-xl font-bold text-gray-900 dark:text-white">{totalProducts}</p>
             </div>
           </CardContent>
         </Card>
-        <Card className="dark:border-gray-700 dark:bg-gray-800">
+        <Card>
           <CardContent className="flex items-center gap-4 p-4">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-yellow-100 dark:bg-yellow-900">
-              <CheckCircle className="h-5 w-5 text-yellow-600 dark:text-yellow-400" />
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-green-100 dark:bg-green-900">
+              <Package className="h-5 w-5 text-green-600 dark:text-green-400" />
             </div>
             <div>
-              <p className="text-sm text-gray-600 dark:text-gray-400">Pending Approval</p>
-              <p className="text-xl font-bold text-gray-900 dark:text-white">{pendingCount}</p>
+              <p className="text-sm text-gray-600 dark:text-gray-400">Available</p>
+              <p className="text-xl font-bold text-gray-900 dark:text-white">{availableProducts}</p>
             </div>
           </CardContent>
         </Card>
-        <Card className="dark:border-gray-700 dark:bg-gray-800">
+        <Card>
           <CardContent className="flex items-center gap-4 p-4">
             <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-red-100 dark:bg-red-900">
-              <Filter className="h-5 w-5 text-red-600 dark:text-red-400" />
+              <Package className="h-5 w-5 text-red-600 dark:text-red-400" />
             </div>
             <div>
-              <p className="text-sm text-gray-600 dark:text-gray-400">Low Stock</p>
-              <p className="text-xl font-bold text-gray-900 dark:text-white">{lowStockCount}</p>
+              <p className="text-sm text-gray-600 dark:text-gray-400">Unavailable</p>
+              <p className="text-xl font-bold text-gray-900 dark:text-white">{unavailableProducts}</p>
             </div>
           </CardContent>
         </Card>
-        <Card className="dark:border-gray-700 dark:bg-gray-800">
+        <Card>
           <CardContent className="flex items-center gap-4 p-4">
             <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-purple-100 dark:bg-purple-900">
-              <Star className="h-5 w-5 text-purple-600 dark:text-purple-400" />
+              <Package className="h-5 w-5 text-purple-600 dark:text-purple-400" />
             </div>
             <div>
               <p className="text-sm text-gray-600 dark:text-gray-400">Featured</p>
@@ -289,42 +479,410 @@ export default function ProductsManagement() {
       </div>
 
       {/* Products Table */}
-      <Card className="dark:border-gray-700 dark:bg-gray-800">
+      <Card>
         <CardContent className="p-6">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex-1 max-w-sm">
+              <Input
+                placeholder="Search products..."
+                className="w-full"
+              />
+            </div>
+            <Button onClick={() => setIsAddDialogOpen(true)}>
+              <Plus className="h-4 w-4 mr-2" />
+              Add Product
+            </Button>
+          </div>
           <DataTable
             columns={columns}
             data={products}
-            searchKey="name"
-            searchPlaceholder="Search products..."
-            pageSize={10}
+            isLoading={isLoading}
           />
         </CardContent>
       </Card>
 
+      {/* Create Product Dialog */}
+      <Dialog 
+        open={isAddDialogOpen} 
+        onOpenChange={(open) => {
+          setIsAddDialogOpen(open);
+          if (!open) {
+            form.reset({
+              name: '',
+              categoryId: '',
+              sellerId: '',
+              price: 0,
+              stock: 'available',
+            });
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Create Product</DialogTitle>
+            <DialogDescription>Add a new product to the marketplace.</DialogDescription>
+          </DialogHeader>
+          <Form {...form}>
+            <form onSubmit={form.handleSubmit(handleCreateProduct)} className="space-y-4">
+              <FormField
+                control={form.control}
+                name="name"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Product Name</FormLabel>
+                    <FormControl>
+                      <Input placeholder="Enter product name" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="categoryId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Category</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select a category" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {categories
+                          .filter(cat => cat.status === 'active')
+                          .map((category) => (
+                            <SelectItem key={category.id} value={category.id.toString()}>
+                              {category.name}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="sellerId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Seller</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select a seller" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {sellers
+                          .filter(seller => seller.status === 'active')
+                          .map((seller) => (
+                            <SelectItem key={seller.id} value={seller.id}>
+                              {seller.businessName} ({seller.email})
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="price"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Price</FormLabel>
+                    <FormControl>
+                      <Input 
+                        type="number" 
+                        placeholder="0.00" 
+                        step="0.01"
+                        min="0"
+                        {...field}
+                        onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)}
+                        value={field.value || 0}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="stock"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Stock</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select stock status" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="available">Available</SelectItem>
+                        <SelectItem value="unavailable">Unavailable</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setIsAddDialogOpen(false);
+                    form.reset({
+                      name: '',
+                      categoryId: '',
+                      sellerId: '',
+                      price: 0,
+                      stock: 'available',
+                    });
+                  }}
+                  disabled={isLoading}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={isLoading}>
+                  {isLoading ? 'Creating...' : 'Create'}
+                </Button>
+              </DialogFooter>
+            </form>
+          </Form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Product Dialog */}
+      <Dialog 
+        open={isEditDialogOpen} 
+        onOpenChange={(open) => {
+          setIsEditDialogOpen(open);
+          if (!open) {
+            setEditingProduct(null);
+            editForm.reset({
+              name: '',
+              categoryId: '',
+              sellerId: '',
+              price: 0,
+              stock: 'available',
+            });
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Product</DialogTitle>
+            <DialogDescription>Update product details.</DialogDescription>
+          </DialogHeader>
+          <Form {...editForm}>
+            <form onSubmit={editForm.handleSubmit(handleUpdateProduct)} className="space-y-4">
+              <FormField
+                control={editForm.control}
+                name="name"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Product Name</FormLabel>
+                    <FormControl>
+                      <Input placeholder="Enter product name" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={editForm.control}
+                name="categoryId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Category</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select a category" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {categories
+                          .filter(cat => cat.status === 'active')
+                          .map((category) => (
+                            <SelectItem key={category.id} value={category.id.toString()}>
+                              {category.name}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={editForm.control}
+                name="sellerId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Seller</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select a seller" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {sellers
+                          .filter(seller => seller.status === 'active')
+                          .map((seller) => (
+                            <SelectItem key={seller.id} value={seller.id}>
+                              {seller.businessName} ({seller.email})
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={editForm.control}
+                name="price"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Price</FormLabel>
+                    <FormControl>
+                      <Input 
+                        type="number" 
+                        placeholder="0.00" 
+                        step="0.01"
+                        min="0"
+                        {...field}
+                        onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)}
+                        value={field.value || 0}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={editForm.control}
+                name="stock"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Stock</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select stock status" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="available">Available</SelectItem>
+                        <SelectItem value="unavailable">Unavailable</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setIsEditDialogOpen(false);
+                    setEditingProduct(null);
+                    editForm.reset({
+                      name: '',
+                      categoryId: '',
+                      sellerId: '',
+                      price: 0,
+                      stock: 'available',
+                    });
+                  }}
+                  disabled={isLoading}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={isLoading}>
+                  {isLoading ? 'Updating...' : 'Update'}
+                </Button>
+              </DialogFooter>
+            </form>
+          </Form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Product Dialog */}
+      <Dialog open={isDeleteDialogOpen} onOpenChange={(open) => {
+        setIsDeleteDialogOpen(open);
+        if (!open) {
+          setDeletingProduct(null);
+        }
+      }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete Product</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to delete "{deletingProduct?.name}"? This action cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setIsDeleteDialogOpen(false);
+                setDeletingProduct(null);
+              }}
+              disabled={isLoading}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleDeleteProduct}
+              disabled={isLoading}
+            >
+              {isLoading ? 'Deleting...' : 'Delete'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* View Product Dialog */}
       <Dialog open={isViewDialogOpen} onOpenChange={setIsViewDialogOpen}>
-        <DialogContent className="sm:max-w-[700px] dark:border-gray-700 dark:bg-gray-800 max-h-[90vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-[700px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="dark:text-white">Product Details</DialogTitle>
+            <DialogTitle>Product Details</DialogTitle>
           </DialogHeader>
           {selectedProduct && (
             <div className="space-y-6">
               <div className="flex gap-4">
-                <img
-                  src={selectedProduct.images[0] || 'https://via.placeholder.com/200'}
-                  alt={selectedProduct.name}
-                  className="h-40 w-40 rounded-lg object-cover"
-                />
+                {selectedProduct.images && selectedProduct.images.length > 0 && (
+                  <img
+                    src={selectedProduct.images[0]}
+                    alt={selectedProduct.name}
+                    className="h-40 w-40 rounded-lg object-cover"
+                  />
+                )}
                 <div className="flex-1">
                   <h3 className="text-xl font-semibold text-gray-900 dark:text-white">
                     {selectedProduct.name}
                   </h3>
                   <p className="text-gray-600 dark:text-gray-400 mt-1">{selectedProduct.sellerName}</p>
+                  <p className="text-gray-600 dark:text-gray-400 mt-1">Category: {selectedProduct.categoryName || 'Uncategorized'}</p>
                   <div className="flex gap-2 mt-2">
-                    <StatusBadge status={selectedProduct.status} />
+                    <Badge variant={selectedProduct.stock === 'available' ? 'default' : 'secondary'}>
+                      {selectedProduct.stock === 'available' ? 'Available' : 'Unavailable'}
+                    </Badge>
                     {selectedProduct.isFeatured && (
-                      <Badge variant="secondary" className="bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300">
-                        <Star className="h-3 w-3 mr-1 fill-current" />
+                      <Badge variant="secondary">
                         Featured
                       </Badge>
                     )}
@@ -356,51 +914,19 @@ export default function ProductsManagement() {
                 </div>
               </div>
 
+              {selectedProduct.description && (
+                <div className="rounded-lg bg-gray-50 p-4 dark:bg-gray-700">
+                  <p className="text-sm text-gray-600 dark:text-gray-400">Description</p>
+                  <p className="text-gray-900 dark:text-white mt-1">{selectedProduct.description}</p>
+                </div>
+              )}
+
               <div className="rounded-lg bg-gray-50 p-4 dark:bg-gray-700">
-                <p className="text-sm text-gray-600 dark:text-gray-400">Description</p>
-                <p className="text-gray-900 dark:text-white mt-1">{selectedProduct.description}</p>
+                <p className="text-sm text-gray-600 dark:text-gray-400">Created At</p>
+                <p className="font-medium text-gray-900 dark:text-white">
+                  {new Date(selectedProduct.createdAt).toLocaleString()}
+                </p>
               </div>
-
-              <div className="flex flex-wrap gap-2">
-                {selectedProduct.occasion.map((occ) => (
-                  <Badge key={occ} variant="outline" className="dark:border-gray-600 dark:text-gray-300">
-                    {occ}
-                  </Badge>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-3 gap-4">
-                <div className="rounded-lg bg-orange-50 p-4 text-center dark:bg-orange-950">
-                  <p className="text-sm text-gray-600 dark:text-gray-400">Stock</p>
-                  <p className="text-xl font-bold text-orange-600 dark:text-orange-400">
-                    {selectedProduct.stockQuantity}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-yellow-50 p-4 text-center dark:bg-yellow-950">
-                  <p className="text-sm text-gray-600 dark:text-gray-400">Rating</p>
-                  <p className="text-xl font-bold text-yellow-600 dark:text-yellow-400">
-                    {selectedProduct.rating} ★
-                  </p>
-                </div>
-                <div className="rounded-lg bg-green-50 p-4 text-center dark:bg-green-950">
-                  <p className="text-sm text-gray-600 dark:text-gray-400">Reviews</p>
-                  <p className="text-xl font-bold text-green-600 dark:text-green-400">
-                    {selectedProduct.reviewCount}
-                  </p>
-                </div>
-              </div>
-
-              {selectedProduct.fragile && (
-                <div className="rounded-lg bg-red-50 p-3 flex items-center gap-2 dark:bg-red-950">
-                  <span className="text-red-600 dark:text-red-400 font-medium">⚠️ Fragile Item - Handle with care</span>
-                </div>
-              )}
-
-              {selectedProduct.handcrafted && (
-                <div className="rounded-lg bg-amber-50 p-3 flex items-center gap-2 dark:bg-amber-950">
-                  <span className="text-amber-600 dark:text-amber-400 font-medium">✋ Handcrafted with love</span>
-                </div>
-              )}
             </div>
           )}
         </DialogContent>

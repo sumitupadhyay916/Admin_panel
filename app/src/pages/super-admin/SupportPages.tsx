@@ -7,8 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
-import { getSupportPages, updateSupportPage, mockFAQs } from '@/services/mockData';
-import { useAuthStore } from '@/store/authStore';
+import { supportApi } from '@/services/api';
 import type { SupportPage, FAQ } from '@/types';
 import { 
   BookOpen,
@@ -35,9 +34,8 @@ import {
 } from '@/components/ui/accordion';
 
 export default function SupportPagesManagement() {
-  const { user } = useAuthStore();
   const [supportPages, setSupportPages] = useState<SupportPage[]>([]);
-  const [faqs, setFaqs] = useState<FAQ[]>(mockFAQs);
+  const [faqs, setFaqs] = useState<FAQ[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   
@@ -54,14 +52,39 @@ export default function SupportPagesManagement() {
   const [faqCategory, setFaqCategory] = useState('');
 
   useEffect(() => {
-    loadSupportPages();
+    void loadSupportPages();
+    void loadFaqs();
   }, []);
 
   const loadSupportPages = async () => {
     setIsLoading(true);
-    const pages = await getSupportPages();
-    setSupportPages(pages);
-    setIsLoading(false);
+    try {
+      const response = await supportApi.getSupportPages();
+      if (response.success && Array.isArray(response.data)) {
+        setSupportPages(response.data as SupportPage[]);
+      } else {
+        setSupportPages([]);
+      }
+    } catch (error) {
+      console.error('Failed to load support pages', error);
+      setSupportPages([]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const loadFaqs = async () => {
+    try {
+      const response = await supportApi.getFAQs();
+      if (response.success && Array.isArray(response.data)) {
+        setFaqs(response.data as FAQ[]);
+      } else {
+        setFaqs([]);
+      }
+    } catch (error) {
+      console.error('Failed to load FAQs', error);
+      setFaqs([]);
+    }
   };
 
   const handleEditPage = (page: SupportPage) => {
@@ -71,22 +94,42 @@ export default function SupportPagesManagement() {
   };
 
   const handleSavePage = async () => {
-    if (!editingPage || !user) return;
-    
+    if (!editingPage) return;
+
     setIsSaving(true);
-    await updateSupportPage(editingPage.slug, editedContent, user.id);
-    
-    // Update local state
-    setSupportPages(pages => 
-      pages.map(p => 
-        p.slug === editingPage.slug 
-          ? { ...p, content: editedContent, title: editedTitle, lastUpdated: new Date().toISOString().split('T')[0] }
-          : p
-      )
-    );
-    
-    setIsSaving(false);
-    setEditingPage(null);
+    try {
+      const response = await supportApi.updateSupportPage(editingPage.slug, {
+        title: editedTitle,
+        content: editedContent,
+      });
+
+      if (response.success && response.data) {
+        const updated = response.data as SupportPage;
+        setSupportPages((pages) =>
+          pages.map((p) => (p.slug === updated.slug ? updated : p)),
+        );
+      } else {
+        // Fallback optimistic update if API did not return data
+        setSupportPages((pages) =>
+          pages.map((p) =>
+            p.slug === editingPage.slug
+              ? {
+                  ...p,
+                  content: editedContent,
+                  title: editedTitle,
+                  lastUpdated: new Date().toISOString().split('T')[0],
+                }
+              : p,
+          ),
+        );
+      }
+
+      setEditingPage(null);
+    } catch (error) {
+      console.error('Failed to save support page', error);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleAddFAQ = () => {
@@ -105,31 +148,38 @@ export default function SupportPagesManagement() {
     setIsFAQDialogOpen(true);
   };
 
-  const handleSaveFAQ = () => {
-    if (editingFAQ) {
-      // Update existing
-      setFaqs(faqs.map(f => 
-        f.id === editingFAQ.id 
-          ? { ...f, question: faqQuestion, answer: faqAnswer, category: faqCategory }
-          : f
-      ));
-    } else {
-      // Add new
-      const newFAQ: FAQ = {
-        id: `faq-${Date.now()}`,
-        question: faqQuestion,
-        answer: faqAnswer,
-        category: faqCategory,
-        order: faqs.length + 1,
-        isActive: true,
-      };
-      setFaqs([...faqs, newFAQ]);
+  const handleSaveFAQ = async () => {
+    try {
+      if (editingFAQ) {
+        await supportApi.updateFAQ(editingFAQ.id, {
+          question: faqQuestion,
+          answer: faqAnswer,
+          category: faqCategory,
+          order: editingFAQ.order,
+        });
+      } else {
+        await supportApi.createFAQ({
+          question: faqQuestion,
+          answer: faqAnswer,
+          category: faqCategory,
+          order: faqs.length + 1,
+        });
+      }
+
+      await loadFaqs();
+      setIsFAQDialogOpen(false);
+    } catch (error) {
+      console.error('Failed to save FAQ', error);
     }
-    setIsFAQDialogOpen(false);
   };
 
-  const handleDeleteFAQ = (faqId: string) => {
-    setFaqs(faqs.filter(f => f.id !== faqId));
+  const handleDeleteFAQ = async (faqId: string) => {
+    try {
+      await supportApi.deleteFAQ(faqId);
+      await loadFaqs();
+    } catch (error) {
+      console.error('Failed to delete FAQ', error);
+    }
   };
 
   const getPageIcon = (slug: string) => {

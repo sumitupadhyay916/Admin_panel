@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { PageHeader } from '@/components/ui/page-header';
 import { DataTable } from '@/components/ui/data-table';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -30,8 +30,9 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
-import { mockAdmins } from '@/services/mockData';
-import type { Admin } from '@/types';
+import { Checkbox } from '@/components/ui/checkbox';
+import { usersApi, categoriesApi, adminCategoriesApi } from '@/services/api';
+import type { Admin, Category } from '@/types';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -45,6 +46,7 @@ import {
   Shield,
   MoreHorizontal,
   Phone,
+  FolderTree,
 } from 'lucide-react';
 import {
   DropdownMenu,
@@ -54,6 +56,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { toast } from 'sonner';
 
 const adminFormSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters'),
@@ -65,10 +68,47 @@ const adminFormSchema = z.object({
 type AdminFormValues = z.infer<typeof adminFormSchema>;
 
 export default function AdminManagement() {
-  const [admins, setAdmins] = useState<Admin[]>(mockAdmins);
+  const [admins, setAdmins] = useState<Admin[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
+  const [isCategoryDialogOpen, setIsCategoryDialogOpen] = useState(false);
   const [selectedAdmin, setSelectedAdmin] = useState<Admin | null>(null);
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState<number[]>([]);
+  const [isLoadingCategories, setIsLoadingCategories] = useState(false);
+
+  useEffect(() => {
+    const loadAdmins = async () => {
+      try {
+        const response = await usersApi.getUsers({ role: 'admin', page: 1, limit: 100 });
+        if (response.success && Array.isArray(response.data)) {
+          setAdmins(response.data as Admin[]);
+        } else {
+          setAdmins([]);
+        }
+      } catch (error) {
+        console.error('Failed to load admins', error);
+        setAdmins([]);
+      }
+    };
+
+    const loadCategories = async () => {
+      try {
+        const response = await categoriesApi.getCategories({ page: 1, limit: 1000 });
+        if (response.success && Array.isArray(response.data)) {
+          setCategories(response.data as Category[]);
+        } else {
+          setCategories([]);
+        }
+      } catch (error) {
+        console.error('Failed to load categories', error);
+        setCategories([]);
+      }
+    };
+
+    void loadAdmins();
+    void loadCategories();
+  }, []);
 
   const form = useForm<AdminFormValues>({
     resolver: zodResolver(adminFormSchema),
@@ -90,47 +130,88 @@ export default function AdminManagement() {
     },
   });
 
-  const handleAddAdmin = (data: AdminFormValues) => {
-    const newAdmin: Admin = {
-      id: `ad-${Date.now()}`,
-      email: data.email,
-      name: data.name,
-      role: 'admin',
-      phone: data.phone,
-      status: data.status,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      permissions: ['manage_sellers', 'manage_products', 'manage_orders'],
-      createdBy: 'sa-001',
-    };
-    setAdmins([...admins, newAdmin]);
-    setIsAddDialogOpen(false);
-    form.reset();
-  };
+  const handleAddAdmin = async (data: AdminFormValues) => {
+    try {
+      const response = await usersApi.createUser({
+        email: data.email,
+        password: 'Admin@123', // default password for new admins
+        name: data.name,
+        phone: data.phone,
+        role: 'admin',
+        status: data.status,
+      });
 
-  const handleEditAdmin = (data: AdminFormValues) => {
-    if (selectedAdmin) {
-      setAdmins(admins.map(a => 
-        a.id === selectedAdmin.id 
-          ? { ...a, ...data, updatedAt: new Date().toISOString() }
-          : a
-      ));
-      setIsEditDialogOpen(false);
-      setSelectedAdmin(null);
+      if (response.success && response.data) {
+        const created = response.data as Admin;
+        setAdmins((prev) => [...prev, created]);
+        setIsAddDialogOpen(false);
+        form.reset();
+        toast.success('Admin created successfully');
+      } else {
+        toast.error(response.message || 'Failed to create admin');
+      }
+    } catch (error) {
+      console.error('Failed to create admin', error);
+      toast.error('Failed to create admin');
     }
   };
 
-  const handleToggleStatus = (admin: Admin) => {
-    const newStatus = admin.status === 'active' ? 'suspended' : 'active';
-    setAdmins(admins.map(a => 
-      a.id === admin.id 
-        ? { ...a, status: newStatus, updatedAt: new Date().toISOString() }
-        : a
-    ));
+  const handleEditAdmin = async (data: AdminFormValues) => {
+    if (!selectedAdmin) return;
+
+    try {
+      const response = await usersApi.updateUser(selectedAdmin.id, {
+        name: data.name,
+        phone: data.phone,
+        status: data.status,
+      });
+
+      if (response.success && response.data) {
+        const updated = response.data as Admin;
+        setAdmins((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+        setIsEditDialogOpen(false);
+        setSelectedAdmin(null);
+        toast.success('Admin updated successfully');
+      } else {
+        toast.error(response.message || 'Failed to update admin');
+      }
+    } catch (error) {
+      console.error('Failed to update admin', error);
+      toast.error('Failed to update admin');
+    }
   };
 
-  const handleDeleteAdmin = (adminId: string) => {
-    setAdmins(admins.filter(a => a.id !== adminId));
+  const handleToggleStatus = async (admin: Admin) => {
+    try {
+      const response = await usersApi.toggleUserStatus(admin.id);
+      if (response.success && response.data) {
+        const updated = response.data as Admin;
+        setAdmins((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+        toast.success(`Admin ${updated.status === 'active' ? 'activated' : 'suspended'} successfully`);
+      } else {
+        toast.error(response.message || 'Failed to toggle admin status');
+      }
+    } catch (error) {
+      console.error('Failed to toggle admin status', error);
+      toast.error('Failed to toggle admin status');
+    }
+  };
+
+  const handleDeleteAdmin = async (adminId: string) => {
+    if (!confirm('Are you sure you want to delete this admin?')) return;
+
+    try {
+      const response = await usersApi.deleteUser(adminId);
+      if (response.success) {
+        setAdmins((prev) => prev.filter((a) => a.id !== adminId));
+        toast.success('Admin deleted successfully');
+      } else {
+        toast.error(response.message || 'Failed to delete admin');
+      }
+    } catch (error) {
+      console.error('Failed to delete admin', error);
+      toast.error('Failed to delete admin');
+    }
   };
 
   const openEditDialog = (admin: Admin) => {
@@ -144,19 +225,73 @@ export default function AdminManagement() {
     setIsEditDialogOpen(true);
   };
 
+  const openCategoryDialog = async (admin: Admin) => {
+    setSelectedAdmin(admin);
+    setIsLoadingCategories(true);
+    try {
+      const response = await adminCategoriesApi.getAdminCategories(admin.id);
+      if (response.success && Array.isArray(response.data)) {
+        const assignedCategories = response.data as Category[];
+        setSelectedCategoryIds(assignedCategories.map((c) => c.id));
+      } else {
+        setSelectedCategoryIds([]);
+      }
+    } catch (error) {
+      console.error('Failed to load admin categories', error);
+      setSelectedCategoryIds([]);
+    } finally {
+      setIsLoadingCategories(false);
+      setIsCategoryDialogOpen(true);
+    }
+  };
+
+  const handleToggleCategory = (categoryId: number) => {
+    setSelectedCategoryIds((prev) => {
+      if (prev.includes(categoryId)) {
+        return prev.filter((id) => id !== categoryId);
+      } else {
+        return [...prev, categoryId];
+      }
+    });
+  };
+
+  const handleAssignCategories = async () => {
+    if (!selectedAdmin) return;
+
+    try {
+      setIsLoadingCategories(true);
+      const response = await adminCategoriesApi.assignCategoriesToAdmin(
+        selectedAdmin.id,
+        selectedCategoryIds,
+      );
+      if (response.success) {
+        toast.success('Categories assigned successfully');
+        setIsCategoryDialogOpen(false);
+        setSelectedAdmin(null);
+        setSelectedCategoryIds([]);
+      } else {
+        toast.error(response.message || 'Failed to assign categories');
+      }
+    } catch (error: any) {
+      console.error('Failed to assign categories', error);
+      const errorMessage = error?.response?.data?.message || error?.message || 'Failed to assign categories';
+      toast.error(errorMessage);
+    } finally {
+      setIsLoadingCategories(false);
+    }
+  };
+
   const columns: ColumnDef<Admin>[] = useMemo(() => [
     {
-      accessorKey: 'name',
+      accessorKey: 'admin',
       header: 'Admin',
       cell: ({ row }: { row: { original: Admin } }) => {
         const admin = row.original;
         return (
           <div className="flex items-center gap-3">
-            <img
-              src={admin.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${admin.id}`}
-              alt={admin.name}
-              className="h-10 w-10 rounded-full"
-            />
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-orange-400 to-amber-500 text-white font-semibold">
+              {admin.name.charAt(0).toUpperCase()}
+            </div>
             <div>
               <p className="font-medium text-gray-900 dark:text-white">{admin.name}</p>
               <p className="text-xs text-gray-500 dark:text-gray-400">{admin.email}</p>
@@ -169,29 +304,37 @@ export default function AdminManagement() {
       accessorKey: 'phone',
       header: 'Contact',
       cell: ({ row }: { row: { original: Admin } }) => (
-        <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
-          <Phone className="h-4 w-4" />
-          {row.original.phone}
+        <div className="flex items-center gap-2">
+          <Phone className="h-4 w-4 text-gray-400" />
+          <span className="text-sm text-gray-600 dark:text-gray-400">
+            {row.original.phone || 'N/A'}
+          </span>
         </div>
       ),
     },
     {
       accessorKey: 'permissions',
       header: 'Permissions',
-      cell: ({ row }: { row: { original: Admin } }) => (
-        <div className="flex flex-wrap gap-1">
-          {row.original.permissions.slice(0, 2).map((perm: string) => (
-            <Badge key={perm} variant="secondary" className="text-xs dark:bg-gray-700 dark:text-gray-300">
-              {perm.replace('manage_', '')}
-            </Badge>
-          ))}
-          {row.original.permissions.length > 2 && (
-            <Badge variant="outline" className="text-xs dark:border-gray-600 dark:text-gray-400">
-              +{row.original.permissions.length - 2}
-            </Badge>
-          )}
-        </div>
-      ),
+      cell: ({ row }: { row: { original: Admin } }) => {
+        const permissions = row.original.permissions || [];
+        return (
+          <div className="flex flex-wrap gap-1">
+            {permissions.slice(0, 2).map((perm) => (
+              <Badge key={perm} variant="secondary" className="text-xs">
+                {perm}
+              </Badge>
+            ))}
+            {permissions.length > 2 && (
+              <Badge variant="secondary" className="text-xs">
+                +{permissions.length - 2}
+              </Badge>
+            )}
+            {permissions.length === 0 && (
+              <span className="text-xs text-gray-400">No permissions</span>
+            )}
+          </div>
+        );
+      },
     },
     {
       accessorKey: 'status',
@@ -225,6 +368,10 @@ export default function AdminManagement() {
                 <Edit2 className="mr-2 h-4 w-4" />
                 Edit
               </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => openCategoryDialog(admin)} className="dark:text-gray-300">
+                <FolderTree className="mr-2 h-4 w-4" />
+                Assign Categories
+              </DropdownMenuItem>
               <DropdownMenuItem 
                 onClick={() => handleToggleStatus(admin)}
                 className={admin.status === 'active' ? 'text-red-600' : 'text-green-600'}
@@ -255,6 +402,10 @@ export default function AdminManagement() {
       },
     },
   ], []);
+
+  const activeCount = admins.filter((a) => a.status === 'active').length;
+  const suspendedCount = admins.filter((a) => a.status === 'suspended').length;
+  const totalCount = admins.length;
 
   return (
     <div className="space-y-6">
@@ -333,6 +484,7 @@ export default function AdminManagement() {
                           <SelectContent className="dark:border-gray-700 dark:bg-gray-800">
                             <SelectItem value="active" className="dark:text-white">Active</SelectItem>
                             <SelectItem value="suspended" className="dark:text-white">Suspended</SelectItem>
+                            <SelectItem value="inactive" className="dark:text-white">Inactive</SelectItem>
                           </SelectContent>
                         </Select>
                         <FormMessage />
@@ -360,9 +512,7 @@ export default function AdminManagement() {
             </div>
             <div>
               <p className="text-sm text-gray-600 dark:text-gray-400">Active Admins</p>
-              <p className="text-xl font-bold text-gray-900 dark:text-white">
-                {admins.filter(a => a.status === 'active').length}
-              </p>
+              <p className="text-xl font-bold text-gray-900 dark:text-white">{activeCount}</p>
             </div>
           </CardContent>
         </Card>
@@ -373,9 +523,7 @@ export default function AdminManagement() {
             </div>
             <div>
               <p className="text-sm text-gray-600 dark:text-gray-400">Suspended</p>
-              <p className="text-xl font-bold text-gray-900 dark:text-white">
-                {admins.filter(a => a.status === 'suspended').length}
-              </p>
+              <p className="text-xl font-bold text-gray-900 dark:text-white">{suspendedCount}</p>
             </div>
           </CardContent>
         </Card>
@@ -386,7 +534,7 @@ export default function AdminManagement() {
             </div>
             <div>
               <p className="text-sm text-gray-600 dark:text-gray-400">Total Admins</p>
-              <p className="text-xl font-bold text-gray-900 dark:text-white">{admins.length}</p>
+              <p className="text-xl font-bold text-gray-900 dark:text-white">{totalCount}</p>
             </div>
           </CardContent>
         </Card>
@@ -400,7 +548,7 @@ export default function AdminManagement() {
             data={admins}
             searchKey="name"
             searchPlaceholder="Search admins..."
-            pageSize={5}
+            pageSize={10}
           />
         </CardContent>
       </Card>
@@ -436,7 +584,7 @@ export default function AdminManagement() {
                   <FormItem>
                     <FormLabel className="dark:text-gray-300">Email</FormLabel>
                     <FormControl>
-                      <Input type="email" {...field} className="dark:border-gray-700 dark:bg-gray-800 dark:text-white" />
+                      <Input type="email" {...field} disabled className="dark:border-gray-700 dark:bg-gray-800 dark:text-white" />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -470,6 +618,7 @@ export default function AdminManagement() {
                       <SelectContent className="dark:border-gray-700 dark:bg-gray-800">
                         <SelectItem value="active" className="dark:text-white">Active</SelectItem>
                         <SelectItem value="suspended" className="dark:text-white">Suspended</SelectItem>
+                        <SelectItem value="inactive" className="dark:text-white">Inactive</SelectItem>
                       </SelectContent>
                     </Select>
                     <FormMessage />
@@ -483,6 +632,93 @@ export default function AdminManagement() {
               </DialogFooter>
             </form>
           </Form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Assign Categories Dialog */}
+      <Dialog open={isCategoryDialogOpen} onOpenChange={(open) => {
+        setIsCategoryDialogOpen(open);
+        if (!open) {
+          setSelectedAdmin(null);
+          setSelectedCategoryIds([]);
+        }
+      }}>
+        <DialogContent className="sm:max-w-[600px] dark:border-gray-700 dark:bg-gray-800 max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="dark:text-white">
+              Assign Categories to {selectedAdmin?.name}
+            </DialogTitle>
+            <DialogDescription className="dark:text-gray-400">
+              Select categories that this admin can access. Only assigned categories and their products will be visible to this admin.
+            </DialogDescription>
+          </DialogHeader>
+          {isLoadingCategories ? (
+            <div className="flex items-center justify-center py-8">
+              <p className="text-gray-500 dark:text-gray-400">Loading categories...</p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="max-h-[400px] overflow-y-auto space-y-2">
+                {categories.filter(cat => cat.status === 'active').length === 0 ? (
+                  <p className="text-center text-gray-500 dark:text-gray-400 py-8">
+                    No active categories available
+                  </p>
+                ) : (
+                  categories
+                    .filter((cat) => cat.status === 'active')
+                    .map((category) => (
+                      <div
+                        key={category.id}
+                        className="flex items-center space-x-3 rounded-lg border p-3 hover:bg-gray-50 dark:hover:bg-gray-700 dark:border-gray-700"
+                      >
+                        <Checkbox
+                          checked={selectedCategoryIds.includes(category.id)}
+                          onCheckedChange={() => handleToggleCategory(category.id)}
+                          id={`category-${category.id}`}
+                        />
+                        <label
+                          htmlFor={`category-${category.id}`}
+                          className="flex-1 cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <p className="font-medium text-gray-900 dark:text-white">
+                                {category.name}
+                              </p>
+                              <p className="text-xs text-gray-500 dark:text-gray-400">
+                                {category.productCount || 0} products
+                              </p>
+                            </div>
+                          </div>
+                        </label>
+                      </div>
+                    ))
+                )}
+              </div>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setIsCategoryDialogOpen(false);
+                    setSelectedAdmin(null);
+                    setSelectedCategoryIds([]);
+                  }}
+                  className="dark:border-gray-700"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  onClick={handleAssignCategories}
+                  disabled={isLoadingCategories}
+                  className="bg-gradient-to-r from-orange-500 to-amber-500"
+                >
+                  {isLoadingCategories ? 'Assigning...' : 'Assign Categories'}
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>

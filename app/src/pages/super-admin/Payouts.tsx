@@ -1,10 +1,10 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { PageHeader } from '@/components/ui/page-header';
 import { DataTable } from '@/components/ui/data-table';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { mockPayouts } from '@/services/mockData';
+import { payoutsApi } from '@/services/api';
 import type { Payout } from '@/types';
 import type { ColumnDef } from '@tanstack/react-table';
 import { 
@@ -32,29 +32,58 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 
 export default function PayoutsManagement() {
-  const [payouts, setPayouts] = useState<Payout[]>(mockPayouts);
+  const [payouts, setPayouts] = useState<Payout[]>([]);
   const [selectedPayout, setSelectedPayout] = useState<Payout | null>(null);
   const [isViewDialogOpen, setIsViewDialogOpen] = useState(false);
   const [isProcessDialogOpen, setIsProcessDialogOpen] = useState(false);
   const [notes, setNotes] = useState('');
 
-  const handleApprovePayout = (payoutId: string) => {
-    setPayouts(payouts.map(p => 
-      p.id === payoutId 
-        ? { ...p, status: 'completed' as const, processedAt: new Date().toISOString(), processedBy: 'sa-001' }
-        : p
-    ));
-    setIsProcessDialogOpen(false);
+  useEffect(() => {
+    const loadPayouts = async () => {
+      try {
+        const response = await payoutsApi.getPayouts({ page: 1, limit: 100 });
+        if (response.success && Array.isArray(response.data)) {
+          setPayouts(response.data as Payout[]);
+        } else {
+          setPayouts([]);
+        }
+      } catch (error) {
+        console.error('Failed to load payouts', error);
+        setPayouts([]);
+      }
+    };
+
+    void loadPayouts();
+  }, []);
+
+  const handleApprovePayout = async (payoutId: string) => {
+    try {
+      const response = await payoutsApi.processPayout(payoutId, { status: 'completed', notes, transactionId: undefined });
+      if (response.success && response.data) {
+        const updated = response.data as Payout;
+        setPayouts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      }
+    } catch (error) {
+      console.error('Failed to approve payout', error);
+    } finally {
+      setIsProcessDialogOpen(false);
+      setNotes('');
+    }
   };
 
-  const handleRejectPayout = (payoutId: string) => {
-    setPayouts(payouts.map(p => 
-      p.id === payoutId 
-        ? { ...p, status: 'rejected' as const, processedAt: new Date().toISOString(), processedBy: 'sa-001', notes }
-        : p
-    ));
-    setIsProcessDialogOpen(false);
-    setNotes('');
+  const handleRejectPayout = async (payoutId: string) => {
+    try {
+      const response = await payoutsApi.processPayout(payoutId, { status: 'rejected', notes, transactionId: undefined });
+      if (response.success && response.data) {
+        const updated = response.data as Payout;
+        setPayouts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      }
+    } catch (error) {
+      console.error('Failed to reject payout', error);
+    } finally {
+      setIsProcessDialogOpen(false);
+      setNotes('');
+    }
   };
 
   const openViewDialog = (payout: Payout) => {
